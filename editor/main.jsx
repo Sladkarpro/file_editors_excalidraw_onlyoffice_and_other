@@ -71,9 +71,9 @@ function Canvas({ session, theme }) {
     lastFilesRef.current = filesSignature(asFiles(api.getFiles()));
   };
 
-  const flushCollab = () => {
+  const flushCollab = (force = false) => {
     flushTimerRef.current = null;
-    if (applyingRef.current) {
+    if (applyingRef.current && !force) {
       flushTimerRef.current = window.setTimeout(flushCollab, FLUSH_MS);
       return;
     }
@@ -111,6 +111,12 @@ function Canvas({ session, theme }) {
     const version = getSceneVersion(elements);
     const signature = filesSignature(asFiles(api.getFiles()));
     if (version === lastVersionRef.current && signature === lastFilesRef.current) return;
+    const socket = wsRef.current;
+    const live = socket && (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING);
+    if (!live) {
+      flushCollab();
+      return;
+    }
     const wait = FLUSH_MS - (Date.now() - lastFlushAtRef.current);
     if (wait <= 0) {
       flushCollab();
@@ -195,10 +201,13 @@ function Canvas({ session, theme }) {
 
   useEffect(() => {
     closedRef.current = false;
+    const flushNow = () => flushCollab(true);
+    window.addEventListener('pagehide', flushNow);
     return () => {
       closedRef.current = true;
+      window.removeEventListener('pagehide', flushNow);
+      flushNow();
       wsRef.current?.close();
-      if (flushTimerRef.current !== null) window.clearTimeout(flushTimerRef.current);
     };
   }, []);
 
