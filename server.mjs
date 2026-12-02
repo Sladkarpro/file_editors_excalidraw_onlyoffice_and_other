@@ -12,8 +12,8 @@ const distDir = path.join(rootDir, 'dist');
 const apiFile = path.join(rootDir, 'public', 'api.js');
 
 function stripBoardPrefix(pathname) {
-  if (pathname === '/board-relay' || pathname === '/board-relay/') return '/';
-  if (pathname.startsWith('/board-relay/')) return pathname.slice('/board-relay'.length) || '/';
+  if (pathname === '/excalidraw' || pathname === '/excalidraw/') return '/';
+  if (pathname.startsWith('/excalidraw/')) return pathname.slice('/excalidraw'.length) || '/';
   return pathname;
 }
 

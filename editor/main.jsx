@@ -35,8 +35,8 @@ function filesSignature(files) {
 function relaySocketUrl() {
   const url = new URL(location.href);
   url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
-  const path = url.pathname.replace(/\/editor\/?$/, '');
-  url.pathname = path === '' ? '/' : path;
+  const path = url.pathname.replace(/\/editor\/?$/, '').replace(/\/$/, '');
+  url.pathname = path === '' ? '/' : `${path}/`;
   url.search = '';
   url.hash = '';
   return url.href;
