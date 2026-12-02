@@ -95,6 +95,8 @@ async function saveScene(boardId, token, scene) {
 }
 
 const SAVE_MS = Number(process.env.BOARD_SAVE_MS) || 1500;
+/** Повторная проверка права. Штрих её не ждёт: отзыв закрывает сокет сам. */
+const ACCESS_MS = Number(process.env.BOARD_ACCESS_MS) || 5000;
 
 function roomOf(boardId) {
   let room = rooms.get(boardId);
@@ -134,11 +136,12 @@ function enqueue(room, task) {
 
 async function joinRoom(room, boardId, token) {
   return enqueue(room, async () => {
-    const loaded = await loadBoard(boardId, token);
+    // Комната уже со сценой: второй вход только проверяет право, без TEXT scene.
+    const loaded = await loadBoard(boardId, token, room.seeded);
     const me = loaded?.board?.me;
     if (!me?.id) return null;
     if (room.revoked.has(me.id)) {
-      const fresh = await loadBoard(boardId, token, true);
+      const fresh = room.seeded ? loaded : await loadBoard(boardId, token, true);
       if (fresh?.board?.me?.id !== me.id) return null;
       room.revoked.delete(me.id);
     }
@@ -191,6 +194,7 @@ function revokeUsers(room, boardId, userIds, keeperToken) {
   if (doomed.length === 0) return;
   const emptying = room.clients.size === doomed.length;
   for (const client of doomed) {
+    stopAccessWatch(client);
     if (room.writerToken === client.token) room.writerToken = null;
     room.clients.delete(client);
     client.token = '';
@@ -206,26 +210,43 @@ function revokeUsers(room, boardId, userIds, keeperToken) {
   void flush(room, boardId).then((result) => settle(room, boardId, result));
 }
 
-/** Право проверяется токеном отправителя. Отзыв, пришедший пока проверка ждёт API, правку не применяет. Уход из редактора — не отзыв. */
-function accept(room, boardId, client, apply) {
-  return enqueue(room, async () => {
-    if (!client || room.revoked.has(client.userId)) return;
-    const token = client.token;
-    let loaded;
-    try {
-      loaded = await loadBoard(boardId, token, true);
-    } catch (error) {
-      console.error(error);
-      return;
-    }
-    // ponytail: сбой API эту правку не применяет и сокет не рвёт. Повтор — следующее сообщение.
-    if (room.revoked.has(client.userId)) return;
-    if (loaded?.board?.me?.id !== client.userId) {
-      if (loaded?.denied) revokeUsers(room, boardId, [client.userId], tokenExcept(room, client));
-      return;
-    }
-    apply();
-  });
+function stopAccessWatch(client) {
+  if (!client?.accessTimer) return;
+  clearTimeout(client.accessTimer);
+  client.accessTimer = null;
+}
+
+function watchAccess(room, boardId, client) {
+  stopAccessWatch(client);
+  const timer = setTimeout(() => {
+    client.accessTimer = null;
+    void recheckAccess(room, boardId, client);
+  }, ACCESS_MS);
+  timer.unref?.();
+  client.accessTimer = timer;
+}
+
+/** Сбой API сокет не рвёт. Отказ права — рвёт, уже принятый штрих не откатывает. */
+async function recheckAccess(room, boardId, client) {
+  if (!room.clients.has(client) || room.revoked.has(client.userId)) return;
+  let loaded;
+  try {
+    loaded = await loadBoard(boardId, client.token, true);
+  } catch (error) {
+    console.error(error);
+    if (room.clients.has(client)) watchAccess(room, boardId, client);
+    return;
+  }
+  if (!room.clients.has(client) || room.revoked.has(client.userId)) return;
+  if (loaded?.board?.me?.id === client.userId) {
+    watchAccess(room, boardId, client);
+    return;
+  }
+  if (loaded?.denied) {
+    revokeUsers(room, boardId, [client.userId], tokenExcept(room, client));
+    return;
+  }
+  watchAccess(room, boardId, client);
 }
 
 function captureWrite(room, fallbackToken) {
@@ -366,6 +387,7 @@ wss.on('connection', (socket) => {
     if (!room || !socket.client) return;
     const last = room.clients.size === 1;
     if (last) captureWrite(room, socket.client.token);
+    stopAccessWatch(socket.client);
     room.clients.delete(socket.client);
     broadcast(room, { type: 'presence', users: presence(room) });
     if (!last) return;
@@ -407,6 +429,7 @@ async function onMessage(socket, raw) {
       socket.boardId = boardId;
       room.clients.add(client);
       room.writerToken = token;
+      watchAccess(room, boardId, client);
       send(socket, {
         type: 'ready',
         elements: room.elements,
@@ -423,27 +446,20 @@ async function onMessage(socket, raw) {
 
   const room = rooms.get(socket.boardId);
   if (!admitted(room, socket.client)) return;
+  const boardId = socket.boardId;
 
   if (message.type === 'elements' && Array.isArray(message.elements)) {
-    const client = socket.client;
-    const boardId = socket.boardId;
-    void accept(room, boardId, client, () => {
-      room.elements = mergeElements(room.elements, message.elements);
-      const delta = deltaOf(room.elements, message.elements);
-      if (delta.length > 0) broadcast(room, { type: 'elements', elements: delta }, client.ws);
-      scheduleSave(room, boardId);
-    });
+    room.elements = mergeElements(room.elements, message.elements);
+    const delta = deltaOf(room.elements, message.elements);
+    if (delta.length > 0) broadcast(room, { type: 'elements', elements: delta }, socket);
+    scheduleSave(room, boardId);
     return;
   }
 
   if (message.type === 'files' && message.files && typeof message.files === 'object' && !Array.isArray(message.files)) {
-    const client = socket.client;
-    const boardId = socket.boardId;
-    void accept(room, boardId, client, () => {
-      room.files = { ...room.files, ...message.files };
-      broadcast(room, { type: 'files', files: message.files }, client.ws);
-      scheduleSave(room, boardId);
-    });
+    room.files = { ...room.files, ...message.files };
+    broadcast(room, { type: 'files', files: message.files }, socket);
+    scheduleSave(room, boardId);
     return;
   }
 
