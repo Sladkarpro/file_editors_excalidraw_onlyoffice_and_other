@@ -1,21 +1,40 @@
-# Редактор схем и совместная правка. Свой контейнер, не часть фронта.
-# Отдаёт /api.js и страницу редактора. Локально http://localhost:3010.
-# На чужом хосте nginx фронта проксирует /excalidraw.
-# Сцену relay пишет в API бэкенда (nginx_web в project-net).
+# Два редактора, один запуск. Код каждого — в своей папке.
+# Переменные — в .env этого каталога: EXCALIDRAW_* и ONLYOFFICE_*.
 services:
   excalidraw-editor:
-    image: js_excalidraw_editor
+    image: file_editors_excalidraw_onlyoffice_and_other
     build:
-      context: .
-    container_name: js_excalidraw_editor
+      context: ./excalidraw
+    container_name: file_editors_excalidraw_onlyoffice_and_other
     restart: unless-stopped
     ports:
-      - "3010:3010"
+      - "${EXCALIDRAW_PORT}:3010"
     environment:
       BOARD_RELAY_PORT: "3010"
-      BOARD_API_URL: http://nginx_web
+      BOARD_API_URL: ${EXCALIDRAW_API_URL}
     mem_limit: 256m
     cpus: 0.5
+    networks:
+      - project-net
+
+  # Document Server. PHP ходит к контейнеру по имени onlyoffice.
+  # Хостовый порт — ONLYOFFICE_PORT; внутри контейнера сервис слушает 80.
+  onlyoffice:
+    image: onlyoffice/documentserver:9.2.1
+    container_name: onlyoffice
+    restart: unless-stopped
+    ports:
+      - "${ONLYOFFICE_PORT}:80"
+    environment:
+      # Тот же ONLYOFFICE_JWT_SECRET, что в .env Symfony и закупок.
+      # Включать вместе с доработкой редактора шаблонов (он подписывать не умеет).
+      JWT_ENABLED: ${ONLYOFFICE_JWT_ENABLED:-false}
+      JWT_SECRET: ${ONLYOFFICE_JWT_SECRET:-}
+      JWT_HEADER: Authorization
+      ALLOW_PRIVATE_IP_ADDRESS: "true"
+    volumes:
+      - ../onlyoffice_data:/var/www/onlyoffice/Data
+      - ./onlyoffice/plugins/dept-highlighter:/var/www/onlyoffice/documentserver/sdkjs-plugins/dept-highlighter:ro
     networks:
       - project-net
 
