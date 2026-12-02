@@ -33,8 +33,8 @@
       iframe.contentWindow?.postMessage({ type: 'board-theme', theme }, targetOrigin);
     };
     this.destroy = () => {
-      window.removeEventListener('message', onMessage);
       iframe.remove();
+      window.setTimeout(() => window.removeEventListener('message', onMessage), 0);
     };
   }
 

@@ -1,6 +1,6 @@
 # Редактор схем и совместная правка. Свой контейнер, не часть фронта.
 # Отдаёт /api.js и страницу редактора. Локально http://localhost:3010.
-# На чужом хосте nginx фронта проксирует /excalidraw/.
+# На чужом хосте nginx фронта проксирует /excalidraw.
 # Сцену relay пишет в API бэкенда (nginx_web в project-net).
 services:
   excalidraw-editor:
